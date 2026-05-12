@@ -14,9 +14,9 @@ create table units (
 create table soldiers (
 	soldier_id varchar(5) primary key, 
     full_name varchar(50) not null,
-    rank_level varchar(50) not null,
-    phone_number varchar(15) unique not null,
-    unit_id int not null,
+    rank_level varchar(50),
+    phone_number varchar(15) unique,
+    unit_id int,
     foreign key (unit_id) references units(unit_id) on delete cascade,
     birth_date date
 );
@@ -86,6 +86,7 @@ values
 insert into training_log (soldier_id, activity_name, result_score, log_date)
 values
 	(101, 'Bắn súng AK47', 9.5, '2024-01-10'),
+	(101, 'Chạy vũ trang 10km', 8, '2024-01-10'),
 	(102, 'Chạy vũ trang 10km', 4.5, '2023-12-15'),
 	(103, 'Chiến thuật đặc công', 8.0, '2024-02-20'),
 	(104, 'Kỹ thuật pháo binh', 2.5, '2023-11-05'),
@@ -175,13 +176,97 @@ on a.soldier_id = s.soldier_id
 
 -- 11. Viết Trigger: Khi một nhiệm vụ được cập nhật sang trạng thái Completed,
 --  tự động ghi vào training_log một bản ghi cho tất cả quân nhân tham gia nhiệm vụ đó với nội dung "Mission Accomplished".
+drop trigger if exists tg_after_update_missions
 delimiter //
 create trigger tg_after_update_missions
 	after update on missions
     for each row
 begin
-	
+	if new.status = 'Completed' then
+		insert into training_log (activity_name, log_date)
+		values
+			("Mission Accomplished", now());
+	end if;
 end;
 // delimiter ;
 
--- đang updateeeeeeeeeeeeeeeeeeee
+update missions
+set status = 'Completed'
+where mission_id = 501;
+
+-- 12. Viết Trigger: Khi thêm mới một quân nhân, nếu rank_level để trống, hãy mặc định gán là "Binh nhì".
+drop trigger if exists tg_before_insert_soldiers;
+delimiter //
+create trigger tg_before_insert_soldiers 
+	before insert on soldiers
+    for each row
+begin
+	if new.rank_level is null then
+		set new.rank_level = "Binh nhì";
+	end if;
+end;
+// delimiter ;
+
+insert into soldiers (soldier_id, full_name, phone_number, unit_id, birth_date)
+values
+	('106', 'Trần Anh Quốc', '0393130688', 2, '2006-11-02');
+    
+-- 13. Viết SP nhận vào soldier_id. Nếu quân nhân đó có điểm huấn luyện trung bình > 8.0 thì trả về "Excellent",
+--  từ 5.0 - 8.0 trả về "Good", dưới 5.0 trả về "Need Training".
+delimiter //
+create procedure sp_check_score (
+	in p_soldier_id varchar(5),
+    out p_notification varchar(20)
+)
+begin
+	declare avg_score decimal(10,2);
+    
+    select avg(result_score) into avg_score
+    from training_log
+    where soldier_id = p_soldier_id
+    group by soldier_id;
+    
+    if avg_score > 8 then
+		set p_notification = "Excellent";
+	elseif avg_score > 5 then
+		set p_notification = 'Good';
+	else
+		set p_notification = "Need Training";
+	end if;
+end;
+// delimiter ;
+
+call sp_check_score ('101', @notification);
+select @notification;
+
+-- 14. Viết SP thực hiện việc điều chuyển quân nhân sang đơn vị mới:
+	--  1. Bước 1: Cập nhật unit_id mới cho quân nhân.
+	--  2. Bước 2: Ghi log vào bảng training_log về việc điều chuyển đơn vị.
+	--  3. Sử dụng Transaction để đảm bảo nếu một bước lỗi, toàn bộ quá trình sẽ Rollback
+drop procedure if exists sp_change_soldiers;
+delimiter //
+create procedure sp_change_soldiers (
+    in p_soldier_id varchar(5),
+	in p_unit_id int
+)
+begin
+	declare exit handler for sqlexception
+    begin
+        rollback;
+    end;
+
+	start transaction;
+    
+	update soldiers
+    set unit_id = p_unit_id
+    where soldier_id = p_soldier_id;
+    
+    insert into training_log (soldier_id, activity_name, log_date)
+    values	
+		(p_soldier_id, 'Chuyển đơn vị', current_date());
+        
+	commit;
+end;
+// delimiter ;
+
+call sp_change_soldiers('102', 1);
